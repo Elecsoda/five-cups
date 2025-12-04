@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>翻纸杯游戏</title>
+    <!-- 使用 Tailwind CSS 进行快速样式设置 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 自定义动画和样式 */
+        .cup {
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            user-select: none;
+        }
+        
+        /* 杯子高亮样式（即将被翻转） */
+        .cup.will-flip {
+            filter: brightness(1.2);
+            transform: translate(-50%, -50%) scale(1.15);
+            box-shadow: 0 0 15px rgba(59, 130, 246, 0.8); /* blue-500 glow */
+            z-index: 10;
+        }
+
+        /* 游戏容器 */
+        #game-container {
+            position: relative;
+            /* 响应式大小在 JS 中控制或通过 CSS 媒体查询 */
+            width: 320px;
+            height: 320px;
+        }
+
+        @media (min-width: 640px) {
+            #game-container {
+                width: 450px;
+                height: 450px;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen flex flex-col items-center py-8 font-sans text-slate-800">
+
+    <h1 class="text-3xl font-bold mb-6 text-slate-700">翻纸杯游戏</h1>
+
+    <!-- 控制面板 -->
+    <div class="bg-white p-6 rounded-xl shadow-lg mb-8 flex flex-wrap gap-4 items-end justify-center max-w-3xl w-full mx-4">
+        <div class="flex flex-col gap-2">
+            <label for="totalCups" class="text-sm font-semibold text-slate-500">纸杯总数 (3-20)</label>
+            <input type="number" id="totalCups" value="5" min="3" max="20" 
+                   class="px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none w-24">
+        </div>
+        <div class="flex flex-col gap-2">
+            <label for="flipCount" class="text-sm font-semibold text-slate-500">每次翻转个数 (1-10)</label>
+            <input type="number" id="flipCount" value="3" min="1" max="10" 
+                   class="px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none w-24">
+        </div>
+        
+        <button onclick="initGame()" 
+                class="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg transition-colors shadow-md h-11">
+            重置 / 生成
+        </button>
+
+        <button onclick="toggleFlipStats()" id="btn-stats"
+                class="px-4 py-2.5 bg-slate-500 hover:bg-slate-600 text-white font-medium rounded-lg transition-colors shadow-md h-11 min-w-[140px]">
+            显示翻动次数: 关
+        </button>
+    </div>
+
+    <!-- 游戏状态信息 -->
+    <div class="mb-6 text-lg font-medium text-slate-600 flex items-center gap-4">
+        <span>总操作步数: <span id="stepCount" class="font-bold text-blue-600">0</span></span>
+        <span class="w-px h-5 bg-slate-300"></span>
+        <span>目标: <span class="text-slate-500 font-bold bg-slate-200 px-2 py-0.5 rounded text-sm align-middle">全灰</span></span>
+    </div>
+
+    <!-- 游戏区域 -->
+    <div id="game-wrapper" class="relative bg-white rounded-full border-4 border-dashed border-slate-200 shadow-inner flex items-center justify-center mb-6">
+        <div id="game-container">
+            <!-- 纸杯将通过 JS 生成在这里 -->
+        </div>
+    </div>
+
+    <!-- 胜利信息 -->
+    <div id="winMessage" class="h-8 text-2xl font-bold text-green-600 transition-all duration-300 transform scale-0">
+        🎉 恭喜！所有杯子都已变成灰色！
+    </div>
+
+    <!-- 说明 -->
+    <p class="mt-8 text-slate-400 text-sm max-w-md text-center">
+        说明：点击任意圆圈，该圆圈及其相邻的共 N 个圆圈会同时翻转颜色。
+        <br>鼠标悬停可预览受影响的范围。
+    </p>
+
+    <script>
+        // 游戏状态
+        let cupsState = []; // true = 黄色(正面/Up), false = 灰色(反面/Down)
+        let cupsFlipCounts = []; // 记录每个杯子被翻转的次数
+        let totalCups = 5;
+        let flipCount = 3;
+        let steps = 0;
+        let showStats = false; // 是否显示翻动次数
+
+        const container = document.getElementById('game-container');
+        
+        // 获取容器半径 (动态计算)
+        function getRadius() {
+            return container.offsetWidth / 2;
+        }
+
+        // 初始化游戏
+        function initGame() {
+            // 获取并验证输入
+            const inputTotal = parseInt(document.getElementById('totalCups').value);
+            const inputFlip = parseInt(document.getElementById('flipCount').value);
+
+            if (inputTotal < 3 || inputTotal > 20) {
+                alert("纸杯数量必须在 3 到 20 之间");
+                return;
+            }
+            if (inputFlip < 1 || inputFlip > 10) {
+                alert("翻转数量必须在 1 到 10 之间");
+                return;
+            }
+            if (inputFlip > inputTotal) {
+                alert("翻转数量不能大于纸杯总数");
+                return;
+            }
+
+            totalCups = inputTotal;
+            flipCount = inputFlip;
+            steps = 0;
+            document.getElementById('stepCount').innerText = steps;
+            
+            const winMsg = document.getElementById('winMessage');
+            winMsg.classList.remove('scale-100');
+            winMsg.classList.add('scale-0');
+
+            // 初始化状态：全黄 (true)，目标是变全灰
+            cupsState = new Array(totalCups).fill(true);
+            // 初始化计数器
+            cupsFlipCounts = new Array(totalCups).fill(0);
+            
+            // 如果想要随机开局，可以取消下面这行的注释
+            // cupsState = Array.from({length: totalCups}, () => Math.random() > 0.5);
+
+            renderCups();
+        }
+
+        // 切换显示统计数据
+        function toggleFlipStats() {
+            showStats = !showStats;
+            const btn = document.getElementById('btn-stats');
+            if (showStats) {
+                btn.innerText = "显示翻动次数: 开";
+                btn.classList.remove('bg-slate-500', 'hover:bg-slate-600');
+                btn.classList.add('bg-indigo-500', 'hover:bg-indigo-600');
+            } else {
+                btn.innerText = "显示翻动次数: 关";
+                btn.classList.add('bg-slate-500', 'hover:bg-slate-600');
+                btn.classList.remove('bg-indigo-500', 'hover:bg-indigo-600');
+            }
+            renderCups();
+        }
+
+        // 计算受影响的索引数组
+        function getAffectedIndices(centerIndex) {
+            let indices = [];
+            // 逻辑：以点击的那个为中心。
+            // 保持居中逻辑
+            const startOffset = -Math.floor((flipCount - 1) / 2);
+            
+            for (let i = 0; i < flipCount; i++) {
+                let actualIndex = centerIndex + startOffset + i;
+                
+                // 处理环形溢出
+                let wrappedIndex = (actualIndex % totalCups + totalCups) % totalCups;
+                indices.push(wrappedIndex);
+            }
+            return indices;
+        }
+
+        // 渲染界面
+        function renderCups() {
+            container.innerHTML = ''; // 清空
+            
+            const r = getRadius();
+            const cupRadius = r - 40; // 稍微向内缩一点，留出边缘
+
+            cupsState.forEach((isUp, index) => {
+                const cup = document.createElement('div');
+                
+                // 基础样式类
+                let baseClasses = "cup absolute w-12 h-12 sm:w-14 sm:h-14 rounded-full flex justify-center items-center text-lg font-bold cursor-pointer shadow-md border-4";
+                
+                // 状态样式
+                if (isUp) {
+                    // 黄色 (需要被翻掉)
+                    cup.className = `${baseClasses} bg-yellow-400 border-yellow-600 text-yellow-900`;
+                } else {
+                    // 灰色 (目标状态)
+                    cup.className = `${baseClasses} bg-slate-500 border-slate-700 text-white`;
+                }
+
+                cup.innerText = index + 1;
+
+                // 如果开启了统计显示，添加徽章
+                if (showStats) {
+                    const badge = document.createElement('div');
+                    badge.className = "absolute -top-2 -right-2 bg-red-500 text-white text-[10px] sm:text-xs font-bold w-5 h-5 sm:w-6 sm:h-6 flex items-center justify-center rounded-full border-2 border-white shadow-sm z-20 pointer-events-none";
+                    badge.innerText = cupsFlipCounts[index];
+                    cup.appendChild(badge);
+                }
+                
+                // 计算位置 (极坐标转笛卡尔坐标)
+                // -90度 (-PI/2) 是为了让第1个杯子出现在正上方 12点钟方向
+                const angle = (index / totalCups) * 2 * Math.PI - (Math.PI / 2);
+                
+                const xOffset = cupRadius * Math.cos(angle);
+                const yOffset = cupRadius * Math.sin(angle);
+
+                cup.style.left = `calc(50% + ${xOffset}px)`;
+                cup.style.top = `calc(50% + ${yOffset}px)`;
+                cup.style.transform = "translate(-50%, -50%)"; // 修正自身中心点
+
+                // 事件绑定
+                cup.onclick = () => handleFlip(index);
+                cup.onmouseenter = () => highlightGroup(index, true);
+                cup.onmouseleave = () => highlightGroup(index, false);
+                
+                // 移动端兼容 touch
+                cup.ontouchstart = (e) => {
+                   e.preventDefault(); 
+                   highlightGroup(index, true);
+                };
+                cup.ontouchend = (e) => {
+                   e.preventDefault();
+                   highlightGroup(index, false);
+                   handleFlip(index);
+                };
+
+                cup.dataset.index = index; 
+                container.appendChild(cup);
+            });
+        }
+
+        // 处理高亮预览
+        function highlightGroup(centerIndex, isHovering) {
+            const indicesToFlip = getAffectedIndices(centerIndex);
+            const allCups = container.children; 
+            
+            // 先清除所有高亮
+            for(let c of allCups) {
+                c.classList.remove('will-flip');
+            }
+
+            if (isHovering) {
+                indicesToFlip.forEach(idx => {
+                    // 注意：因为我们现在可能会在cup里加badge，所以 container.children 获取到的仍然是cup div
+                    // 只要确保 dataset.index 逻辑匹配即可
+                    // 简单的直接通过索引获取子元素（因为是按顺序append的）
+                    if (allCups[idx]) {
+                        allCups[idx].classList.add('will-flip');
+                    }
+                });
+            }
+        }
+
+        // 处理点击翻转
+        function handleFlip(centerIndex) {
+            steps++;
+            document.getElementById('stepCount').innerText = steps;
+
+            const indicesToFlip = getAffectedIndices(centerIndex);
+            
+            // 更新数据状态
+            indicesToFlip.forEach(idx => {
+                cupsState[idx] = !cupsState[idx];
+                cupsFlipCounts[idx]++; // 增加该位置杯子的被翻动计数
+            });
+
+            // 重新渲染以更新视图
+            renderCups();
+            
+            // 保持高亮
+            if (!isTouchDevice()) {
+                highlightGroup(centerIndex, true);
+            }
+
+            checkWin();
+        }
+
+        function isTouchDevice() {
+            return (('ontouchstart' in window) ||
+               (navigator.maxTouchPoints > 0) ||
+               (navigator.msMaxTouchPoints > 0));
+        }
+
+        // 检查胜利条件
+        function checkWin() {
+            // 目标仅为全灰 (all false)
+            const allDown = cupsState.every(s => s === false);
+
+            const winMsg = document.getElementById('winMessage');
+            if (allDown) {
+                winMsg.innerText = "🎉 恭喜！所有杯子都已变成灰色！";
+                winMsg.classList.remove('scale-0');
+                winMsg.classList.add('scale-100');
+            } else {
+                winMsg.classList.remove('scale-100');
+                winMsg.classList.add('scale-0');
+            }
+        }
+
+        // 窗口大小改变时重新计算位置
+        window.onresize = renderCups;
+
+        // 页面加载后初始化
+        window.onload = initGame;
+
+    </script>
+    <footer class="mt-10 text-xs text-slate-400">
+        @孙维刚教育研究院
+    </footer>
+</body>
+</html>
